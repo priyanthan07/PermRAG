@@ -33,7 +33,7 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
             await session.rollback()
             raise
 
-DbSession = Annotated[AsyncSession, Depends(get_db_session)]
+DbSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 
 def get_spicedb(request: Request) -> SpiceDBClient:
     """Client created once in the lifespan hook and stored on app state."""

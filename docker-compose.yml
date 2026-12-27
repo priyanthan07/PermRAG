@@ -88,8 +88,11 @@ services:
     restart: unless-stopped
     environment:
       PERMRAG_API_URL: http://api:8000
+    # Loopback by default, like every other service: the console is plain
+    # HTTP, so passwords would cross the network unencrypted. Set
+    # UI_BIND=0.0.0.0 only behind a TLS reverse proxy.
     ports:
-      - "${UI_PORT:-8501}:8501"
+      - "${UI_BIND:-127.0.0.1}:${UI_PORT:-8501}:8501"
     depends_on:
       api:
         condition: service_healthy
