@@ -121,14 +121,15 @@ def render_login() -> None:
     if flash := st.session_state.pop("flash", None):
         st.warning(flash)
 
+    # No API URL field: the requests are sent by this server, not the
+    # browser, so a visitor-chosen address would let anyone use the console
+    # to reach services that are deliberately off the network.
     with st.form("login"):
-        api_url = st.text_input("API URL", value=st.session_state["api_url"])
         email = st.text_input("Email", value="admin@example.com")
         password = st.text_input("Password", type="password")
         submitted = st.form_submit_button("Sign in", use_container_width=True)
 
     if submitted:
-        st.session_state["api_url"] = api_url.strip()
         try:
             api = PermRAGClient(st.session_state["api_url"])
             tokens = api.login(email.strip(), password)
@@ -147,6 +148,8 @@ def render_login() -> None:
     with st.expander("Can't connect?"):
         st.markdown(
             "- Make sure the API is running: `uv run uvicorn permrag.api.main:app --reload`\n"
+            "- The console calls the API at the address in the `PERMRAG_API_URL` "
+            "environment variable (default `http://localhost:8000`)\n"
             "- Make sure SpiceDB and Qdrant are up: `docker compose ps`\n"
             "- The admin account is the one created by `scripts/bootstrap.py`"
         )
@@ -389,13 +392,27 @@ def render_users() -> None:
         "which is what makes the change visible to the very next query."
     )
 
+    # No defaults in any picker below: a click must never act on whichever
+    # row happens to be first.
     col_add, col_remove = st.columns(2)
 
     with col_add:
         st.markdown("**Grant**")
-        user_add = st.selectbox("User", users, format_func=label_for_user, key="mem_add_user")
+        user_add = st.selectbox(
+            "User",
+            users,
+            format_func=label_for_user,
+            key="mem_add_user",
+            index=None,
+            placeholder="Choose a user",
+        )
         dept_add = st.selectbox(
-            "Department", departments, format_func=label_for_department, key="mem_add_dept"
+            "Department",
+            departments,
+            format_func=label_for_department,
+            key="mem_add_dept",
+            index=None,
+            placeholder="Choose a department",
         )
         is_manager = st.checkbox("As manager", key="mem_add_mgr")
         if st.button("Grant membership", use_container_width=True):
@@ -412,9 +429,21 @@ def render_users() -> None:
 
     with col_remove:
         st.markdown("**Revoke**")
-        user_rm = st.selectbox("User", users, format_func=label_for_user, key="mem_rm_user")
+        user_rm = st.selectbox(
+            "User",
+            users,
+            format_func=label_for_user,
+            key="mem_rm_user",
+            index=None,
+            placeholder="Choose a user",
+        )
         dept_rm = st.selectbox(
-            "Department", departments, format_func=label_for_department, key="mem_rm_dept"
+            "Department",
+            departments,
+            format_func=label_for_department,
+            key="mem_rm_dept",
+            index=None,
+            placeholder="Choose a department",
         )
         if st.button("Revoke membership", use_container_width=True):
             if user_rm and dept_rm:
@@ -430,9 +459,21 @@ def render_users() -> None:
         "Deactivation also purges every SpiceDB relationship the account holds, "
         "so access does not come back if the account is later re-enabled."
     )
-    user_off = st.selectbox("User", users, format_func=label_for_user, key="deact_user")
-    confirm = st.checkbox("I understand this revokes all of their access", key="deact_confirm")
-    if st.button("Deactivate", type="primary", disabled=not confirm):
+    user_off = st.selectbox(
+        "User",
+        users,
+        format_func=label_for_user,
+        key="deact_user",
+        index=None,
+        placeholder="Choose a user",
+    )
+    # Keyed on the user, so a confirmation never carries over to another one.
+    confirm = st.checkbox(
+        "I understand this revokes all of their access",
+        key=f"deact_confirm_{user_off['id'] if user_off else 'none'}",
+        disabled=not user_off,
+    )
+    if st.button("Deactivate", type="primary", disabled=not (user_off and confirm)):
         if user_off:
             try:
                 result = client().deactivate_user(user_off["id"])
@@ -501,8 +542,14 @@ def _render_upload_tab(departments: list[dict]) -> None:
             type=SUPPORTED_EXTENSIONS,
             accept_multiple_files=True,
         )
+        # No default: ownership decides who can read the document.
         department = st.selectbox(
-            "Owning department", departments, format_func=label_for_department
+            "Owning department",
+            departments,
+            format_func=label_for_department,
+            key="upload_dept",
+            index=None,
+            placeholder="Choose a department",
         )
         transfer = st.checkbox(
             "Move to this department if the file already belongs to another one",
@@ -516,6 +563,9 @@ def _render_upload_tab(departments: list[dict]) -> None:
 
     if not uploads:
         st.warning("Choose at least one file first.")
+        return
+    if not department:
+        st.warning("Choose the owning department first.")
         return
 
     succeeded = 0
@@ -588,8 +638,14 @@ def _render_paste_tab(departments: list[dict]) -> None:
     with st.form("ingest_paste"):
         external_id = st.text_input("External ID", placeholder="handbook-001")
         title = st.text_input("Title", placeholder="Engineering Handbook")
+        # No default: ownership decides who can read the document.
         department = st.selectbox(
-            "Owning department", departments, format_func=label_for_department
+            "Owning department",
+            departments,
+            format_func=label_for_department,
+            key="paste_dept",
+            index=None,
+            placeholder="Choose a department",
         )
         source_uri = st.text_input("Source URI (optional)")
         body = st.text_area("Content", height=320)
@@ -603,6 +659,9 @@ def _render_paste_tab(departments: list[dict]) -> None:
 
     if not external_id.strip() or not title.strip():
         st.warning("External ID and title are both required.")
+        return
+    if not department:
+        st.warning("Choose the owning department first.")
         return
     if not body.strip():
         st.warning("There is no content to ingest.")
@@ -668,8 +727,14 @@ def render_sharing() -> None:
         st.info("No documents have been ingested yet.")
         return
 
+    # No default: this page can delete the chosen document.
     document = st.selectbox(
-        "Document", documents, format_func=label_for_document, key="share_doc"
+        "Document",
+        documents,
+        format_func=label_for_document,
+        key="share_doc",
+        index=None,
+        placeholder="Choose a document",
     )
     if not document:
         return
@@ -768,7 +833,10 @@ def render_sharing() -> None:
     st.divider()
     st.subheader("Delete document")
     st.caption("Permissions are removed before content, so nothing is briefly orphaned.")
-    confirm = st.checkbox("I understand this cannot be undone", key="del_confirm")
+    # Keyed on the document, so a confirmation never carries over to the next one.
+    confirm = st.checkbox(
+        "I understand this cannot be undone", key=f"del_confirm_{document['id']}"
+    )
     if st.button("Delete document", type="primary", disabled=not confirm):
         try:
             result = client().delete_document(document["id"])

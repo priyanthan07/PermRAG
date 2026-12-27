@@ -1,0 +1,7 @@
+# Read by `streamlit run ui/app.py` from any working directory (script-level
+# config). Loopback only: the console is plain HTTP, so it must not be reachable
+# from the network by default. The Docker image overrides this with
+# --server.address=0.0.0.0 inside the container; docker-compose.yml then limits
+# the published port to 127.0.0.1 on the host.
+[server]
+address = "127.0.0.1"

@@ -124,7 +124,13 @@ async def deactivate_user(
     Deactivating the row alone would leave the SpiceDB edges intact, so the
     account would still appear in access listings and would regain everything
     if reactivated. Both are removed together.
+
+    Admins cannot deactivate themselves: there is no reactivation endpoint, so
+    the last admin doing so would leave nobody able to manage the system.
     """
+    if user_id == admin.id:
+        raise ConflictError("You cannot deactivate your own account; ask another admin")
+
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None:

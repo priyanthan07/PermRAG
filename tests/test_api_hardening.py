@@ -8,6 +8,7 @@ import pydantic
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from permrag.api import deps
 from permrag.api.main import create_app
 from permrag.api.routers.chat import ask
 from permrag.api.schemas import ChatRequest, UserCreate
@@ -46,6 +47,63 @@ async def test_4xx_detail_is_kept():
     response = await _call(NotFoundError("Document 42 not found"))
     assert response.status_code == 404
     assert response.json() == {"detail": "Document 42 not found"}
+
+
+# --- the commit happens before the reply ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("commit_error", "status", "expected_order"),
+    [
+        (None, 200, ["endpoint", "commit", "close", "reply"]),
+        (ConnectionError("connection lost"), 500, ["endpoint", "commit", "rollback", "close", "reply"]),
+    ],
+)
+async def test_reply_is_sent_only_after_the_commit(commit_error, status, expected_order):
+    """A failed commit must reach the caller as a 500, never as a success."""
+    order: list[str] = []
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            order.append("close")
+
+        async def commit(self):
+            order.append("commit")
+            if commit_error:
+                raise commit_error
+
+        async def rollback(self):
+            order.append("rollback")
+
+    app = create_app()
+    app.state.spicedb = object()
+
+    @app.post("/probe")
+    async def probe(session: deps.DbSession, permissions: deps.PermissionServiceDep):
+        order.append("endpoint")
+        return {"same_session": permissions._session is session}
+
+    async def record_reply(scope, receive, send):
+        async def recording_send(message):
+            if message["type"] == "http.response.start":
+                order.append("reply")
+            await send(message)
+
+        await app(scope, receive, recording_send)
+
+    transport = ASGITransport(app=record_reply, raise_app_exceptions=False)
+    with patch.object(deps, "get_session_factory", return_value=FakeSession):
+        async with AsyncClient(transport=transport, base_url="http://t") as client:
+            response = await client.post("/probe")
+
+    assert response.status_code == status
+    assert order == expected_order
+    if commit_error is None:
+        # The service and the endpoint share one session, so one transaction.
+        assert response.json() == {"same_session": True}
 
 
 # --- passwords ----------------------------------------------------------------

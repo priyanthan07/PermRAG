@@ -2,6 +2,7 @@
 
 import io
 import sys
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui"))
 
 import docx
+import pytest
 from file_parser import _decode, parse_file
 from text import safe_answer, slugify
 
@@ -80,3 +82,44 @@ def test_slugify_keeps_the_extension():
     assert slugify("Report.pdf") == "report-pdf"
     assert slugify("report.docx") == "report-docx"
     assert slugify("Report.pdf") == slugify("report.PDF")  # stable across case
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("விடுமுறை கொள்கை.pdf", "சம்பள விவரம்.pdf"),
+        ("员工手册.pdf", "财务报告.pdf"),
+        ("报告 2024.pdf", "预算 2024.pdf"),
+        ("Résumé.pdf", "Rèsumè.pdf"),
+        ("C++ guide.pdf", "C# guide.pdf"),
+        ("员工手册.pdf", "员工手册.docx"),
+    ],
+)
+def test_slugify_keeps_different_names_apart(first, second):
+    assert slugify(first) != slugify(second)
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("Handbook 2024.pdf", "handbook-2024-pdf"),
+        ("report (1).pdf", "report-1-pdf"),
+        ("q3_budget-final.v2.xlsx", "q3-budget-final-v2-xlsx"),
+    ],
+)
+def test_slugify_leaves_plain_names_unchanged(filename, expected):
+    # Documents already ingested under these ids must keep receiving updates.
+    assert slugify(filename) == expected
+
+
+def test_slugify_of_a_non_english_name_is_stable():
+    # A literal value: changing the scheme would orphan ingested documents.
+    assert slugify("员工手册.pdf") == "pdf-e072f75048e2"
+    assert slugify("Résumé.pdf") == slugify("RÉSUMÉ.PDF")
+    assert slugify(unicodedata.normalize("NFD", "Résumé.pdf")) == slugify("Résumé.pdf")
+
+
+def test_slugify_with_a_hash_fits_the_external_id_limit():
+    first, second = slugify("a" * 250 + "é.pdf"), slugify("a" * 250 + "è.pdf")
+    assert len(first) <= 255
+    assert first != second
